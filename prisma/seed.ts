@@ -32,39 +32,41 @@ async function upsertCategories() {
 }
 
 async function main() {
-  console.log("Seed: criando administrador principal...");
+  // Este seed roda a cada deploy (para manter as categorias padrão atualizadas),
+  // mas a criação da família inicial só pode acontecer uma vez — do contrário,
+  // renomear "Esposa"/"Filho" depois faria o próximo deploy recriá-los.
+  const userCount = await prisma.user.count();
 
-  const adminEmail = "pracidesandrade@hotmail.com";
-  const adminPasswordEnv = process.env.SEED_ADMIN_PASSWORD || "TrocarSenha123!";
-  const passwordHash = await bcrypt.hash(adminPasswordEnv, 10);
+  if (userCount === 0) {
+    console.log("Seed: primeira execução — criando administrador principal e família...");
 
-  await prisma.user.upsert({
-    where: { email: adminEmail },
-    update: {},
-    create: {
-      name: "Pracides",
-      email: adminEmail,
-      passwordHash,
-      relation: FamilyRelation.ADMIN,
-      role: "ADMIN",
-      permissions: {
-        create: {
-          canCreateExpense: true,
-          canCreateIncome: true,
-          canEdit: true,
-          canDelete: true,
-          canViewFamilyFinance: true,
-          canViewPatrimony: true,
-          canManageFamily: true,
-          canManageWhatsApp: true,
-          isFinancialAdmin: true,
+    const adminEmail = "pracidesandrade@hotmail.com";
+    const adminPasswordEnv = process.env.SEED_ADMIN_PASSWORD || "TrocarSenha123!";
+    const passwordHash = await bcrypt.hash(adminPasswordEnv, 10);
+
+    await prisma.user.create({
+      data: {
+        name: "Pracides",
+        email: adminEmail,
+        passwordHash,
+        relation: FamilyRelation.ADMIN,
+        role: "ADMIN",
+        permissions: {
+          create: {
+            canCreateExpense: true,
+            canCreateIncome: true,
+            canEdit: true,
+            canDelete: true,
+            canViewFamilyFinance: true,
+            canViewPatrimony: true,
+            canManageFamily: true,
+            canManageWhatsApp: true,
+            isFinancialAdmin: true,
+          },
         },
       },
-    },
-  });
+    });
 
-  const spouse = await prisma.user.findFirst({ where: { name: "Esposa" } });
-  if (!spouse) {
     await prisma.user.create({
       data: {
         name: "Esposa",
@@ -85,10 +87,7 @@ async function main() {
         },
       },
     });
-  }
 
-  const child = await prisma.user.findFirst({ where: { name: "Filho" } });
-  if (!child) {
     await prisma.user.create({
       data: {
         name: "Filho",
@@ -109,13 +108,15 @@ async function main() {
         },
       },
     });
+
+    console.log(`Admin: ${adminEmail} / senha inicial: ${adminPasswordEnv} (troque após o primeiro login)`);
+  } else {
+    console.log("Seed: família já existe, pulando criação de usuários.");
   }
 
-  console.log("Seed: criando categorias padrão...");
+  console.log("Seed: garantindo categorias padrão...");
   await upsertCategories();
-
   console.log("Seed concluído.");
-  console.log(`Admin: ${adminEmail} / senha inicial: ${adminPasswordEnv} (troque após o primeiro login)`);
 }
 
 main()

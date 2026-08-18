@@ -35,6 +35,33 @@ O seed cria o administrador principal com o e-mail informado no pedido original 
 senha temporária impressa no terminal (troque no primeiro acesso). Cônjuge e filho(a) são
 criados inativos — ative-os em **Família** depois de definir telefone/e-mail/senha.
 
+## Deploy na Vercel
+
+O comando `build` (`package.json`) já roda `prisma migrate deploy` e o seed automaticamente
+antes de compilar — a Vercel faz isso sozinha a cada deploy, sem precisar de nenhum passo manual
+de banco de dados. O seed é seguro de rodar repetidamente: só cria a família na primeira vez
+(quando o banco está vazio) e depois disso só garante que as categorias padrão existem.
+
+Passos (feitos uma vez, direto no site da Vercel):
+
+1. **vercel.com/new** → importe o repositório `pracidesandrade-web/iPhone-17-pro-Max-Neco`,
+   branch `claude/financial-platform-whatsapp-qcwjeg`
+2. Em **Environment Variables**, adicione `NEXTAUTH_SECRET` (qualquer string aleatória longa —
+   gere uma com `openssl rand -base64 32`). Não é necessário definir `NEXTAUTH_URL`: o NextAuth
+   já está configurado com `trustHost: true` e detecta o domínio da Vercel automaticamente.
+3. Clique **Deploy**. Ele vai falhar na primeira tentativa porque ainda não existe banco —
+   isso é esperado.
+4. No projeto criado, vá em **Storage → Create Database → Postgres**. Isso cria o banco e
+   já preenche a variável `DATABASE_URL` sozinho.
+5. Vá em **Deployments** e clique **Redeploy**. Dessa vez as migrações rodam, a família e as
+   categorias são criadas, e o site fica no ar.
+6. Acesse a URL que a Vercel deu (ex: `https://iphone-17-pro-max-neco.vercel.app`) e entre com
+   o e-mail cadastrado e a senha definida em `SEED_ADMIN_PASSWORD` (ou `TrocarSenha123!` se essa
+   variável não foi definida) — troque a senha assim que entrar.
+
+Nenhuma etapa de banco de dados precisa ser feita manualmente por linha de comando: tudo roda
+dentro do processo de build da própria Vercel.
+
 ## Estado atual — o que já funciona de ponta a ponta
 
 - Autenticação, RBAC por pessoa da família, auditoria de todas as alterações
