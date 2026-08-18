@@ -1,0 +1,588 @@
+// Plataforma Financeira Familiar — schema de dados
+// Fonte oficial da verdade financeira: este banco. A IA nunca inventa números.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Família / Usuários ----------
+
+enum FamilyRelation {
+  ADMIN
+  SPOUSE
+  CHILD
+  OTHER
+}
+
+enum SystemRole {
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id           String         @id @default(cuid())
+  name         String
+  email        String?        @unique
+  passwordHash String?
+  phone        String?        @unique // E.164, ex: +5511999999999 — identifica o remetente no WhatsApp
+  photoUrl     String?
+  relation     FamilyRelation @default(OTHER)
+  role         SystemRole     @default(MEMBER)
+  active       Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  permissions       UserPermission?
+  accounts          Account[]          @relation("AccountOwner")
+  cards             Card[]             @relation("CardOwner")
+  transactions      Transaction[]      @relation("TransactionOwner")
+  createdTx         Transaction[]      @relation("TransactionCreatedBy")
+  installmentGroups InstallmentGroup[]
+  recurrences       Recurrence[]
+  budgets           Budget[]
+  goals             Goal[]
+  assets            Asset[]
+  liabilities       Liability[]
+  investments       Investment[]
+  documents         Document[]
+  auditLogs         AuditLog[]
+  whatsappNumbers   WhatsAppNumber[]
+  whatsappMessages  WhatsAppMessage[]
+  notifications     Notification[]
+
+  accountAccess AccountAccess[]
+  cardAccess    CardAccess[]
+}
+
+model UserPermission {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  canCreateExpense     Boolean  @default(true)
+  canCreateIncome      Boolean  @default(true)
+  canEdit              Boolean  @default(true)
+  canDelete            Boolean  @default(false)
+  canViewFamilyFinance Boolean  @default(true)
+  canViewPatrimony     Boolean  @default(false)
+  canManageFamily      Boolean  @default(false)
+  canManageWhatsApp    Boolean  @default(false)
+  isFinancialAdmin     Boolean  @default(false)
+  spendingLimit        Decimal? @db.Decimal(14, 2)
+
+  updatedAt DateTime @updatedAt
+}
+
+model AccountAccess {
+  id        String  @id @default(cuid())
+  userId    String
+  accountId String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, accountId])
+}
+
+model CardAccess {
+  id     String @id @default(cuid())
+  userId String
+  cardId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  card   Card   @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, cardId])
+}
+
+// ---------- Contas e Cartões ----------
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  INVESTMENT
+  CASH
+  OTHER
+}
+
+model Account {
+  id            String      @id @default(cuid())
+  name          String
+  bankName      String?
+  ownerId       String
+  owner         User        @relation("AccountOwner", fields: [ownerId], references: [id])
+  agency        String?
+  accountNumber String?
+  type          AccountType @default(CHECKING)
+  balance       Decimal     @default(0) @db.Decimal(14, 2)
+  isFamily      Boolean     @default(false)
+  notes         String?
+  active        Boolean     @default(true)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  transactions         Transaction[]   @relation("TxAccount")
+  transferTransactions Transaction[]   @relation("TxToAccount")
+  access               AccountAccess[]
+}
+
+enum CardBrand {
+  VISA
+  MASTERCARD
+  ELO
+  AMEX
+  HIPERCARD
+  OUTRA
+}
+
+model Card {
+  id          String    @id @default(cuid())
+  name        String
+  bankName    String?
+  brand       CardBrand @default(OUTRA)
+  ownerId     String
+  owner       User      @relation("CardOwner", fields: [ownerId], references: [id])
+  limitAmount Decimal   @default(0) @db.Decimal(14, 2)
+  closingDay  Int       @default(1)
+  dueDay      Int       @default(10)
+  isFamily    Boolean   @default(false)
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  transactions      Transaction[]
+  installmentGroups InstallmentGroup[]
+  access            CardAccess[]
+}
+
+// ---------- Categorias ----------
+
+enum CategoryType {
+  EXPENSE
+  INCOME
+}
+
+model Category {
+  id       String       @id @default(cuid())
+  name     String
+  type     CategoryType
+  icon     String?
+  color    String?
+  parentId String?
+  parent   Category?    @relation("SubCategories", fields: [parentId], references: [id])
+  children Category[]   @relation("SubCategories")
+
+  transactions Transaction[]
+  budgets      Budget[]
+  recurrences  Recurrence[]
+
+  @@unique([name, type, parentId])
+}
+
+// ---------- Movimentações ----------
+
+enum TransactionType {
+  EXPENSE
+  INCOME
+  TRANSFER
+}
+
+enum TransactionScope {
+  PERSONAL
+  FAMILY
+}
+
+enum TransactionStatus {
+  PENDING
+  PAID
+  OVERDUE
+  CANCELED
+}
+
+enum PaymentMethod {
+  CASH
+  DEBIT
+  CREDIT
+  PIX
+  BANK_TRANSFER
+  BOLETO
+  OTHER
+}
+
+enum TransactionSource {
+  WEB
+  WHATSAPP_TEXT
+  WHATSAPP_AUDIO
+  WHATSAPP_IMAGE
+  WHATSAPP_DOCUMENT
+  IMPORT
+  SYSTEM
+}
+
+model Transaction {
+  id            String            @id @default(cuid())
+  type          TransactionType
+  amount        Decimal           @db.Decimal(14, 2)
+  description   String
+  establishment String?
+  date          DateTime          @default(now())
+  dueDate       DateTime?
+  paidDate      DateTime?
+  status        TransactionStatus @default(PAID)
+  scope         TransactionScope  @default(PERSONAL)
+  paymentMethod PaymentMethod?
+  notes         String?
+
+  userId      String
+  user        User   @relation("TransactionOwner", fields: [userId], references: [id])
+  createdById String
+  createdBy   User   @relation("TransactionCreatedBy", fields: [createdById], references: [id])
+
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  accountId String?
+  account   Account? @relation("TxAccount", fields: [accountId], references: [id])
+
+  toAccountId String?
+  toAccount   Account? @relation("TxToAccount", fields: [toAccountId], references: [id])
+
+  cardId String?
+  card   Card?   @relation(fields: [cardId], references: [id])
+
+  installmentGroupId String?
+  installmentGroup   InstallmentGroup? @relation(fields: [installmentGroupId], references: [id])
+  installmentNumber  Int?
+  installmentTotal   Int?
+
+  recurrenceId String?
+  recurrence   Recurrence? @relation(fields: [recurrenceId], references: [id])
+
+  source            TransactionSource @default(WEB)
+  whatsappMessageId String?           @unique
+  whatsappMessage   WhatsAppMessage?  @relation(fields: [whatsappMessageId], references: [id])
+
+  documents Document[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([scope, date])
+  @@index([status, dueDate])
+}
+
+model InstallmentGroup {
+  id                String   @id @default(cuid())
+  description       String
+  totalAmount       Decimal  @db.Decimal(14, 2)
+  installmentsCount Int
+  startDate         DateTime
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  cardId            String?
+  card              Card?    @relation(fields: [cardId], references: [id])
+  createdAt         DateTime @default(now())
+
+  installments Transaction[]
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+model Recurrence {
+  id          String              @id @default(cuid())
+  description String
+  amount      Decimal             @db.Decimal(14, 2)
+  frequency   RecurrenceFrequency @default(MONTHLY)
+  dayOfMonth  Int?
+  startDate   DateTime            @default(now())
+  endDate     DateTime?
+  active      Boolean             @default(true)
+  scope       TransactionScope    @default(PERSONAL)
+  type        TransactionType     @default(EXPENSE)
+
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transactions Transaction[]
+}
+
+// ---------- Orçamento e Metas ----------
+
+model Budget {
+  id           String           @id @default(cuid())
+  categoryId   String
+  category     Category         @relation(fields: [categoryId], references: [id])
+  month        Int
+  year         Int
+  limitAmount  Decimal          @db.Decimal(14, 2)
+  scope        TransactionScope @default(FAMILY)
+  userId       String?
+  user         User?            @relation(fields: [userId], references: [id])
+  alert70Sent  Boolean          @default(false)
+  alert90Sent  Boolean          @default(false)
+  alert100Sent Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@unique([categoryId, month, year, userId])
+}
+
+enum GoalStatus {
+  IN_PROGRESS
+  COMPLETED
+  CANCELED
+}
+
+model Goal {
+  id            String           @id @default(cuid())
+  name          String
+  targetAmount  Decimal          @db.Decimal(14, 2)
+  currentAmount Decimal          @default(0) @db.Decimal(14, 2)
+  targetDate    DateTime?
+  scope         TransactionScope @default(FAMILY)
+  status        GoalStatus       @default(IN_PROGRESS)
+  userId        String?
+  user          User?            @relation(fields: [userId], references: [id])
+  notes         String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+}
+
+// ---------- Patrimônio ----------
+
+enum AssetCategory {
+  IMOVEL
+  VEICULO
+  EMPRESA
+  INVESTIMENTO
+  DINHEIRO
+  CONTA
+  PARTICIPACAO
+  OUTRO
+}
+
+model Asset {
+  id              String           @id @default(cuid())
+  name            String
+  category        AssetCategory
+  value           Decimal          @db.Decimal(14, 2)
+  ownerId         String?
+  owner           User?            @relation(fields: [ownerId], references: [id])
+  scope           TransactionScope @default(FAMILY)
+  acquisitionDate DateTime?
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+enum LiabilityCategory {
+  FINANCIAMENTO
+  EMPRESTIMO
+  CARTAO
+  DIVIDA
+  OBRIGACAO
+}
+
+model Liability {
+  id             String            @id @default(cuid())
+  name           String
+  category       LiabilityCategory
+  value          Decimal           @db.Decimal(14, 2)
+  monthlyPayment Decimal?          @db.Decimal(14, 2)
+  ownerId        String?
+  owner          User?             @relation(fields: [ownerId], references: [id])
+  scope          TransactionScope  @default(FAMILY)
+  dueDate        DateTime?
+  notes          String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+}
+
+model Investment {
+  id             String           @id @default(cuid())
+  name           String
+  type           String
+  institution    String?
+  amountInvested Decimal          @db.Decimal(14, 2)
+  currentValue   Decimal          @db.Decimal(14, 2)
+  ownerId        String?
+  owner          User?            @relation(fields: [ownerId], references: [id])
+  scope          TransactionScope @default(FAMILY)
+  notes          String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+}
+
+// ---------- Documentos ----------
+
+enum DocumentType {
+  COMPROVANTE
+  BOLETO
+  RECIBO
+  CONTRATO
+  FATURA
+  EXTRATO
+  OUTRO
+}
+
+model Document {
+  id            String       @id @default(cuid())
+  filename      String
+  url           String
+  mimeType      String?
+  sizeBytes     Int?
+  type          DocumentType @default(OUTRO)
+  transactionId String?
+  transaction   Transaction? @relation(fields: [transactionId], references: [id])
+  uploadedById  String
+  uploadedBy    User         @relation(fields: [uploadedById], references: [id])
+  createdAt     DateTime     @default(now())
+}
+
+// ---------- Auditoria ----------
+
+enum AuditChannel {
+  WEB
+  WHATSAPP
+  SYSTEM
+}
+
+model AuditLog {
+  id         String       @id @default(cuid())
+  userId     String?
+  user       User?        @relation(fields: [userId], references: [id])
+  channel    AuditChannel @default(WEB)
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  createdAt  DateTime     @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// ---------- WhatsApp ----------
+
+enum WhatsAppNumberStatus {
+  AUTHORIZED
+  BLOCKED
+  PENDING
+}
+
+model WhatsAppNumber {
+  id        String               @id @default(cuid())
+  phone     String               @unique
+  label     String?
+  status    WhatsAppNumberStatus @default(PENDING)
+  userId    String?
+  user      User?                @relation(fields: [userId], references: [id])
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+}
+
+enum WhatsAppDirection {
+  IN
+  OUT
+}
+
+enum WhatsAppMessageType {
+  TEXT
+  AUDIO
+  IMAGE
+  DOCUMENT
+  UNKNOWN
+}
+
+enum WhatsAppMessageStatus {
+  RECEIVED
+  PROCESSED
+  NEEDS_REVIEW
+  IGNORED
+  ERROR
+  BLOCKED
+}
+
+model WhatsAppMessage {
+  id                 String                @id @default(cuid())
+  providerMessageId  String?               @unique
+  phone              String
+  direction          WhatsAppDirection     @default(IN)
+  messageType        WhatsAppMessageType   @default(TEXT)
+  rawText            String?
+  mediaUrl           String?
+  transcript         String?
+  interpretedPayload Json?
+  status             WhatsAppMessageStatus @default(RECEIVED)
+  errorMessage       String?
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  transaction Transaction?
+  reviewItem  ReviewItem?
+
+  createdAt DateTime @default(now())
+
+  @@index([phone, createdAt])
+  @@index([status])
+}
+
+enum ReviewStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+model ReviewItem {
+  id                    String          @id @default(cuid())
+  whatsappMessageId     String          @unique
+  whatsappMessage       WhatsAppMessage @relation(fields: [whatsappMessageId], references: [id])
+  amountGuess           Decimal?        @db.Decimal(14, 2)
+  descriptionGuess      String?
+  dateGuess             DateTime?
+  categoryGuess         String?
+  missingFields         Json
+  status                ReviewStatus    @default(PENDING)
+  resolvedTransactionId String?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+}
+
+// ---------- Notificações ----------
+
+enum NotificationType {
+  DUE_SOON
+  CARD_LIMIT
+  BUDGET_EXCEEDED
+  UNUSUAL_EXPENSE
+  LOW_PROJECTED_BALANCE
+  OVERDUE_BILL
+  SUBSCRIPTION_INCREASE
+  DUPLICATE_SUSPECT
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  message   String
+  userId    String?
+  user      User?            @relation(fields: [userId], references: [id])
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+}
